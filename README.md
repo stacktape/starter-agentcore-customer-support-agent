@@ -1,8 +1,10 @@
 # AgentCore Customer Support Agent
 
-- Production-style customer support agent running on [AWS Bedrock AgentCore Runtime](https://aws.amazon.com/bedrock/agentcore/).
-- Uses [AgentCore Memory](https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/what-is-bedrock-agentcore.html) for persistent customer context and [AgentCore Gateway](https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/harness-tools.html) for governed access to support tools.
-- Exposes Lambda-backed tools for looking up customer status and creating support tickets, with tickets stored in DynamoDB.
+- Customer support agent on [Amazon Bedrock AgentCore](https://aws.amazon.com/bedrock/agentcore/). It looks customers up,
+  opens tickets and remembers the conversation.
+- Its tools are [Lambda functions](https://docs.stacktape.com/resources/compute/lambda-function/) behind an [AgentCore gateway](https://docs.stacktape.com/resources/ai/agentcore-gateway/),
+  which any other MCP client can use too. Conversations are in [AgentCore memory](https://docs.stacktape.com/resources/ai/agentcore-memory/).
+- Each customer session runs in its own isolated machine, for up to eight hours.
 - This project includes a pre-configured [stacktape.yml configuration](stacktape.yml).
   The configured infrastructure is described in the [stack description section](#stack-description)
 
@@ -224,6 +226,20 @@ stacktape deploy --project <<project-name>> --stage <<stage>> --region <<region>
 
 After a successful deployment, some information about the stack will be printed to the terminal (**URLs** of the deployed services, links to **logs**, **metrics**, etc.).
 
+- Find the ARN of the agent in the Console or with `stacktape info stack`, then ask it something. A session ID has at least 33
+  characters, and the agent remembers everything said under the same one:
+  ```bash
+  aws bedrock-agentcore invoke-agent-runtime --agent-runtime-arn <AGENT_RUNTIME_ARN> \
+    --runtime-session-id my-first-support-session-000000001 --cli-binary-format raw-in-base64-out \
+    --payload '{"customerId": "cust-1002", "message": "Why is my account blocked? Please have someone call me."}' answer.json
+  cat answer.json
+  ```
+- The sample customers are in `src/get-customer-profile.ts`. Replace them with your own data.
+- The gateway accepts calls from anyone who knows its address. Switch its `authorizer` to `jwt` before you connect real data.
+- The model is Amazon Nova 2 Lite, which works in every AWS account. For harder questions, set `AI_MODEL` to
+  `global.anthropic.claude-opus-5-5`. Open Claude once in the
+  [Bedrock console](https://console.aws.amazon.com/bedrock/home#/model-catalog) first, so that AWS enables it for your account.
+
 ## 4. Run the application in development mode
 
 To run functions in the development mode (remotely on AWS), you can use the
@@ -277,4 +293,20 @@ The configuration for this project is described below.
 
 - Every resource must have an arbitrary, alphanumeric name (A-z0-9).
 - Stacktape resources consist of multiple underlying AWS or 3rd party resources.
-  null
+
+### 1.1 Agent
+
+An [AgentCore runtime](https://docs.stacktape.com/resources/ai/agentcore-runtime/). Stacktape builds the container from `src/agent.ts`. `useMemory` and
+`useGateway` pass the memory's ID and the gateway's URL to the agent.
+
+### 1.2 Gateway and tools
+
+The [gateway](https://docs.stacktape.com/resources/ai/agentcore-gateway/) describes each tool to the model and runs it as a Lambda function.
+
+### 1.3 Memory
+
+[AgentCore memory](https://docs.stacktape.com/resources/ai/agentcore-memory/) keeps every conversation for 60 days.
+
+### 1.4 Tickets
+
+A [DynamoDB table](https://docs.stacktape.com/resources/databases/dynamodb/) with the tickets the agent opened.

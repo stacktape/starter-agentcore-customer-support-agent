@@ -2,8 +2,8 @@ import {
   AgentCoreGateway,
   AgentCoreMemory,
   AgentCoreRuntime,
-  DockerfilePackaging,
   DynamoDbTable,
+  JsBundleImagePackaging,
   JsBundleLambdaPackaging,
   LambdaFunction,
   defineConfig,
@@ -14,7 +14,13 @@ export default defineConfig(() => {
     description: 'Stores support preferences, prior issues, and handoff summaries.',
     eventRetentionDays: 60,
   });
-
+  const getCustomerProfile = new LambdaFunction({
+    packaging: new JsBundleLambdaPackaging({
+      entryfilePath: './src/get-customer-profile.ts',
+    }),
+    memory: 512,
+    timeout: 30,
+  });
   const tickets = new DynamoDbTable({
     primaryKey: {
       partitionKey: {
@@ -23,15 +29,6 @@ export default defineConfig(() => {
       },
     },
   });
-
-  const getCustomerProfile = new LambdaFunction({
-    packaging: new JsBundleLambdaPackaging({
-      entryfilePath: './src/get-customer-profile.ts',
-    }),
-    memory: 512,
-    timeout: 30,
-  });
-
   const createSupportTicket = new LambdaFunction({
     packaging: new JsBundleLambdaPackaging({
       entryfilePath: './src/create-support-ticket.ts',
@@ -40,11 +37,8 @@ export default defineConfig(() => {
     timeout: 30,
     connectTo: [tickets],
   });
-
   const supportGateway = new AgentCoreGateway({
     description: 'Governed tool gateway for customer support operations.',
-    // Anyone who can reach the gateway endpoint can call these tools. Use `type: 'jwt'` with your identity provider
-    // before putting real customer data behind them.
     authorizer: { type: 'none' },
     instructions: 'Use these tools only for customer support lookup and ticket workflows.',
     supportedVersions: ['2025-03-26'],
@@ -52,7 +46,7 @@ export default defineConfig(() => {
       {
         name: 'customerProfile',
         description: "Looks up a customer's support tier and account status.",
-        function: 'getCustomerProfile',
+        function: getCustomerProfile,
         toolSchema: [
           {
             name: 'get_customer_profile',
@@ -73,7 +67,7 @@ export default defineConfig(() => {
       {
         name: 'supportTicket',
         description: 'Creates a support ticket for follow-up.',
-        function: 'createSupportTicket',
+        function: createSupportTicket,
         toolSchema: [
           {
             name: 'create_support_ticket',
@@ -81,9 +75,16 @@ export default defineConfig(() => {
             inputSchema: {
               type: 'object',
               properties: {
-                customerId: { type: 'string' },
-                priority: { type: 'string', enum: ['low', 'normal', 'high', 'urgent'] },
-                summary: { type: 'string' },
+                customerId: {
+                  type: 'string',
+                },
+                priority: {
+                  type: 'string',
+                  enum: ['low', 'normal', 'high', 'urgent'],
+                },
+                summary: {
+                  type: 'string',
+                },
               },
               required: ['customerId', 'priority', 'summary'],
             },
@@ -92,22 +93,26 @@ export default defineConfig(() => {
       },
     ],
   });
-
   const supportAgent = new AgentCoreRuntime({
     description: 'Customer support agent with persistent memory and governed business tools.',
-    packaging: new DockerfilePackaging({
-      buildContextPath: './',
+    packaging: new JsBundleImagePackaging({
+      entryfilePath: './src/agent.ts',
     }),
-    useMemory: 'supportMemory',
-    useGateway: 'supportGateway',
-    endpoints: [{ name: 'production', description: 'Main customer support endpoint.' }],
+    useMemory: supportMemory,
+    useGateway: supportGateway,
+    endpoints: [
+      {
+        name: 'production',
+        description: 'Main customer support endpoint.',
+      },
+    ],
     lifecycle: {
       idleTimeoutSeconds: 1800,
       maxLifetimeSeconds: 14400,
     },
     environment: {
-      AI_MODEL: 'eu.amazon.nova-micro-v1:0',
-      AGENT_NAME: 'customer-support',
+      // The stronger `global.anthropic.claude-opus-5-5` has to be enabled in your AWS account first.
+      AI_MODEL: 'global.amazon.nova-2-lite-v1:0',
     },
   });
 
